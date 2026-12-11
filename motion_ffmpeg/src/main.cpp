@@ -1,7 +1,8 @@
-#include "EventRecorder.hpp"
-#include "MotionDetector.hpp"
-#include "Mp4FileSink.hpp"
-#include "VideoInput.hpp"
+#include "1_receive/StreamReceiver.hpp"
+#include "3_detect/FrameDecoder.hpp"
+#include "3_detect/MotionDetector.hpp"
+#include "4_record/EventRecorder.hpp"
+#include "4_record/Mp4FileSink.hpp"
 
 extern "C" {
 #include <libavutil/mathematics.h>
@@ -93,15 +94,19 @@ int main(int argument_count, char** argument_values) {
         const int motion_end_frame_count = parsePositiveInt(argument_or(7, "3"), "fim_frames");
         const DecodeDevice requested_device = parseDecodeDevice(argument_or(8, "auto"));
 
-        VideoInput video_input(input_source, requested_device, ::keep_running);
-        const AVRational stream_time_base = video_input.getTimeBase();
+        // 1. receber
+        StreamReceiver stream_receiver(input_source, ::keep_running);
+        const AVRational stream_time_base = stream_receiver.getTimeBase();
+        // 3. detectar (decoder + MOG2)
+        FrameDecoder frame_decoder(stream_receiver.getCodecParameters(), stream_time_base, requested_device);
         MotionDetector motion_detector(
-            video_input.getWidth(), video_input.getHeight(), video_input.getFramesPerSecond(),
+            stream_receiver.getWidth(), stream_receiver.getHeight(), stream_receiver.getFramesPerSecond(),
             motion_threshold_percent, motion_start_frame_count, motion_end_frame_count
         );
 
         std::filesystem::create_directories(output_directory);
         std::size_t opened_event_count = 0;
+        // 2. guardar e 4. salvar: o EventRecorder tem o buffer e abre um MP4 por evento.
         EventRecorder event_recorder(
             convertSecondsToTicks(pre_event_seconds, stream_time_base),
             convertSecondsToTicks(post_event_seconds, stream_time_base),
@@ -109,19 +114,20 @@ int main(int argument_count, char** argument_values) {
                 ++opened_event_count;
                 const auto event_file_path = buildEventFilePath(output_directory, opened_event_count);
                 std::cout << "MP4_STARTED path=" << event_file_path << std::endl;
-                return std::make_unique<Mp4FileSink>(event_file_path, video_input.getCodecParameters(), stream_time_base);
+                return std::make_unique<Mp4FileSink>(event_file_path, stream_receiver.getCodecParameters(), stream_time_base);
             }
         );
 
-        std::cout << "STREAM width=" << video_input.getWidth() << " height=" << video_input.getHeight()
-                  << " fps=" << video_input.getFramesPerSecond()
+        std::cout << "STREAM width=" << stream_receiver.getWidth() << " height=" << stream_receiver.getHeight()
+                  << " fps=" << stream_receiver.getFramesPerSecond()
                   << " time_base=" << stream_time_base.num << "/" << stream_time_base.den
-                  << " decoder=" << (video_input.checkIfUsingCuda() ? "cuda" : "cpu") << "\n"
+                  << " decoder=" << (frame_decoder.checkIfUsingCuda() ? "cuda" : "cpu") << "\n"
                   << "EVENT pre_s=" << pre_event_seconds << " post_s=" << post_event_seconds << std::endl;
 
         std::uint64_t decoded_frame_count = 0;
         bool motion_was_active = false;
         const auto handle_decoded_frame = [&](const AVFrame& decoded_frame) {
+            // 3. detectar
             const MotionState motion_state = motion_detector.detectMotion(decoded_frame, decoded_frame_count);
             const std::int64_t frame_timestamp = decoded_frame.best_effort_timestamp;
             if (motion_state.active != motion_was_active) {
@@ -130,6 +136,7 @@ int main(int argument_count, char** argument_values) {
                           << " t=" << frame_timestamp * av_q2d(stream_time_base) << std::endl;
                 motion_was_active = motion_state.active;
             }
+            // 4. salvar: decide, pelo pts, se o buffer vira arquivo ou se o arquivo fecha
             event_recorder.onFrame(frame_timestamp, motion_state.active);
             ++decoded_frame_count;
         };
@@ -138,12 +145,12 @@ int main(int argument_count, char** argument_values) {
         // O pacote so vai para o buffer depois de passar pelo decoder, porque
         // avcodec_send_packet cria a propria referencia e nao toma posse dele.
         AvPacketPtr encoded_packet;
-        while (::keep_running && video_input.readPacket(encoded_packet)) {
-            video_input.decodePacket(encoded_packet.get(), handle_decoded_frame);
-            event_recorder.onPacket(std::move(encoded_packet));
+        while (::keep_running && stream_receiver.readPacket(encoded_packet)) {    // 1. receber
+            frame_decoder.decodePacket(encoded_packet.get(), handle_decoded_frame); // 3. e 4. (por frame)
+            event_recorder.onPacket(std::move(encoded_packet));                    // 2. guardar (ou gravar)
         }
         if (::keep_running) {
-            video_input.decodePacket(nullptr, handle_decoded_frame);  // drena o decoder no fim da entrada
+            frame_decoder.decodePacket(nullptr, handle_decoded_frame);  // drena o decoder no fim da entrada
         }
         event_recorder.finish();
 

@@ -14,23 +14,29 @@ fila com mutex e "fronteira" e de uma margem de lookback estimada.
 Aqui, o FFmpeg faz o demux **e** a decodificação na mesma thread:
 
 ```text
-av_read_frame(pacote)
-├─ avcodec_send_packet / receive_frame  → frame (GPU com CUDA, ou CPU)
-│   └─ MOG2 no plano Y → movimento ativo? → EventRecorder::onFrame(pts do frame)
-└─ EventRecorder::onPacket(pacote)      → buffer de pré-evento, ou direto no MP4
+1. StreamReceiver::readPacket()            → pacote codificado
+3. FrameDecoder::decodePacket()            → frame (GPU com CUDA, ou CPU)
+   └─ MotionDetector::detectMotion()       → movimento ativo?
+      └─ 4. EventRecorder::onFrame(pts)    → abre/fecha o MP4 do evento
+2. EventRecorder::onPacket(pacote)         → buffer de pré-evento, ou direto no MP4
 ```
 
 - O pré-evento e o pós-evento são medidos pelo **pts** dos frames, não por contagem de pacotes.
 - O buffer só corta em keyframes. Sem evento, ele guarda o pré-evento mais, no máximo, 1 GOP.
 - Se o movimento voltar durante o pós-evento, a gravação continua no mesmo arquivo.
 
-| Arquivo | Responsabilidade |
-|---|---|
-| `VideoInput` | demux e decode (hwaccel CUDA opcional, fallback para CPU) |
-| `MotionDetector` | MOG2 (CUDA ou CPU) e histerese de início/fim |
-| `PacketRingBuffer` | buffer de pré-evento cortado em keyframes |
-| `EventRecorder` | estados ocioso / esperando keyframe / gravando / pós-evento |
-| `Mp4FileSink` | remux dos pacotes originais para MP4 |
+O código está organizado por passo do fluxo (`include/` e `src/` têm as mesmas pastas):
+
+| Pasta | Passo | Classes |
+|---|---|---|
+| `1_receive/` | receber a stream RTSP | `StreamReceiver`: demux com libavformat (RTSP por TCP, timeout) |
+| `2_buffer/` | guardar num buffer | `PacketRingBuffer`: pré-evento cortado em keyframes |
+| `3_detect/` | detectar movimento | `FrameDecoder` (decode, CUDA opcional, fallback CPU) e `MotionDetector` (MOG2 + histerese) |
+| `4_record/` | salvar o conteúdo do buffer | `EventRecorder` (ocioso / esperando keyframe / gravando / pós-evento) e `Mp4FileSink` (remux) |
+| `common/` | — | `FfmpegPtr.hpp`: ponteiros RAII do FFmpeg |
+
+A decodificação fica em `3_detect/` porque o frame decodificado só serve ao
+MOG2; o MP4 é feito com os pacotes originais.
 
 ## Uso
 

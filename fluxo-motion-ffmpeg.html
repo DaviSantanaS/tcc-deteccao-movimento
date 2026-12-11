@@ -147,7 +147,7 @@
       <div class="snapshot">
         <span>Leitura do código: <strong>10/12/2026</strong></span>
         <span>Branch: <code>feat/ffmpeg-hwaccel-pipeline</code></span>
-        <span>Base: <code>5af259c</code> + diretório <code>motion_ffmpeg/</code> (não commitado)</span>
+        <span>Base: <code>44bd66e</code> + reorganização por passo do fluxo</span>
       </div>
       <nav class="top-links" aria-label="Seções da documentação">
         <a href="#mapa">Mapa geral</a>
@@ -157,6 +157,7 @@
       </nav>
       <div class="notice">
         <p><strong>Esta página explica o código; não executa o pipeline.</strong> Aqui, a ordem numerada é <em>também</em> a ordem real de execução: <code>main</code> chama cada etapa em sequência, na mesma thread. Não há thread interna do OpenCV, fila com mutex nem contagem <code>PROP_NUMBER_OF_RAW_PACKAGES_SINCE_LAST_GRAB</code>, como no <code>motion_mog2</code>.</p>
+        <p><strong>Pastas = passos do fluxo:</strong> <code>1_receive/</code> (etapas 01, 03) · <code>2_buffer/</code> (08) · <code>3_detect/</code> (02, 04–06) · <code>4_record/</code> (07, 09).</p>
       </div>
     </header>
 
@@ -174,13 +175,13 @@
           <span class="lane-title">Preparação · uma vez</span>
           <button type="button" class="flow-node" data-select-step="1" aria-controls="step-1" aria-label="Etapa 1: abrir a entrada RTSP">
             <span class="step-number">01 · abrir a entrada</span>
-            <span class="node-name"><code>VideoInput() → avformat_open_input()</code></span>
+            <span class="node-name"><code>StreamReceiver() → avformat_open_input()</code></span>
             <span class="node-note">RTSP por TCP, timeout de 5 s, escolha da stream de vídeo.</span>
           </button>
           <div class="flow-arrow" aria-hidden="true">↓</div>
           <button type="button" class="flow-node decoder-path" data-select-step="2" aria-controls="step-2" aria-label="Etapa 2: abrir o decoder com CUDA ou CPU">
             <span class="step-number">02 · escolher onde decodificar</span>
-            <span class="node-name"><code>openDecoder() → tryAttachCudaDevice()</code></span>
+            <span class="node-name"><code>FrameDecoder() → tryAttachCudaDevice()</code></span>
             <span class="node-note">NVDEC pelo libavcodec; sem GPU, decoder de software.</span>
           </button>
         </div>
@@ -243,7 +244,7 @@
             <div class="data-output packet-path"><strong><code>event_*.mp4</code></strong>pré-evento + movimento + pós-evento<br><span class="packet-label">Origem: etapas 07–09</span></div>
           </div>
         </div>
-        <p class="diagram-note">A etapa 08 aparece ao lado da 04 porque usa o mesmo pacote, mas é executada <em>depois</em> que os frames daquele pacote passaram pelas etapas 05–07 (main.cpp:141–143).</p>
+        <p class="diagram-note">A etapa 08 aparece ao lado da 04 porque usa o mesmo pacote, mas é executada <em>depois</em> que os frames daquele pacote passaram pelas etapas 05–07 (main.cpp:148–150).</p>
       </section>
 
       <section class="study" id="etapas" aria-labelledby="study-heading">
@@ -259,15 +260,15 @@
         <article class="step-detail" id="step-1" data-step-title="Abrir a entrada">
           <p class="eyebrow">Etapa 01 · preparação</p>
           <h3>Do endereço RTSP a uma stream de vídeo</h3>
-          <p>O construtor de <code>VideoInput</code> abre a URL com o libavformat, lê as informações da stream e escolhe a melhor stream de vídeo.</p>
+          <p>O construtor de <code>StreamReceiver</code> (pasta <code>1_receive/</code>) abre a URL com o libavformat, lê as informações da stream e escolhe a melhor stream de vídeo.</p>
           <dl>
-            <dt>Quem chama</dt><dd>O <code>main</code> cria <code>VideoInput</code> (main.cpp:96).</dd>
+            <dt>Quem chama</dt><dd>O <code>main</code> cria <code>StreamReceiver</code> (main.cpp:98).</dd>
             <dt>Entrada e saída</dt><dd>Entra a URL (ou um arquivo, nos testes). Ficam prontos o contexto de entrada, o índice da stream de vídeo e sua <code>time_base</code>, a unidade dos pts.</dd>
             <dt>Opções RTSP</dt><dd><code>rtsp_transport=tcp</code> evita perder pacotes RTP, o que estragaria o vídeo gravado. <code>timeout</code> (em microssegundos, conferido com <code>ffmpeg -h demuxer=rtsp</code>) faz a leitura falhar se a câmera parar de enviar, em vez de travar.</dd>
             <dt>Ctrl+C</dt><dd><code>interrupt_callback</code> consulta <code>::keep_running</code>. Assim, até uma leitura bloqueada é interrompida.</dd>
             <dt>Possíveis erros</dt><dd>URL inválida, stream sem vídeo ou falha de rede lançam exceção com a mensagem do FFmpeg (<code>throwIfAvError</code>).</dd>
           </dl>
-          <span class="source-ref">motion_ffmpeg/src/VideoInput.cpp · linhas 74–96</span>
+          <span class="source-ref">motion_ffmpeg/src/1_receive/StreamReceiver.cpp · linhas 31–53</span>
           <pre><code>    AVDictionary* input_options = nullptr;
     if (input_source.rfind("rtsp://", 0) == 0) {
         av_dict_set(&amp;input_options, "rtsp_transport", "tcp", 0);
@@ -284,14 +285,14 @@
         <article class="step-detail" id="step-2" data-step-title="Escolher o decoder">
           <p class="eyebrow">Etapa 02 · GPU ou CPU</p>
           <h3>O mesmo decoder H.264, com ou sem NVDEC</h3>
-          <p><code>openDecoder()</code> cria o decoder do libavcodec. Se o device não for <code>cpu</code>, tenta anexar um device CUDA. Com ele, o FFmpeg usa o NVDEC e entrega frames <code>AV_PIX_FMT_CUDA</code>, cujos planos ficam na memória da GPU.</p>
+          <p>O construtor de <code>FrameDecoder</code> (pasta <code>3_detect/</code>) cria o decoder do libavcodec. Se o device não for <code>cpu</code>, tenta anexar um device CUDA. Com ele, o FFmpeg usa o NVDEC e entrega frames <code>AV_PIX_FMT_CUDA</code>, cujos planos ficam na memória da GPU.</p>
           <dl>
             <dt>Entrada</dt><dd><code>auto</code>, <code>cpu</code> ou <code>cuda</code> (8º argumento). <code>auto</code> cai para CPU se o CUDA falhar; <code>cuda</code> lança exceção.</dd>
             <dt>Contexto primário</dt><dd><code>AV_CUDA_USE_PRIMARY_CONTEXT</code> (libavutil/hwcontext_cuda.h:63) faz o FFmpeg usar o mesmo contexto CUDA que a runtime API do OpenCV. É isso que permite ao <code>GpuMat</code> apontar para o frame sem cópia.</dd>
             <dt>get_format</dt><dd>O decoder oferece formatos possíveis; <code>selectCudaPixelFormat</code> escolhe <code>AV_PIX_FMT_CUDA</code> quando ele aparece.</dd>
             <dt>Timestamps</dt><dd><code>pkt_timebase = time_base da stream</code> faz o pts dos frames ficar na mesma unidade dos pacotes. A etapa 07 depende disso.</dd>
           </dl>
-          <span class="source-ref">motion_ffmpeg/src/VideoInput.cpp · linhas 107–119 e 136–144</span>
+          <span class="source-ref">motion_ffmpeg/src/3_detect/FrameDecoder.cpp · linhas 88–100 e 70–76</span>
           <pre><code>    const int device_status = av_hwdevice_ctx_create(
         &amp;raw_device_context, AV_HWDEVICE_TYPE_CUDA, nullptr, nullptr, AV_CUDA_USE_PRIMARY_CONTEXT
     );
@@ -310,12 +311,12 @@
           <h3>Um AVPacket novo a cada leitura</h3>
           <p><code>readPacket()</code> aloca um pacote, chama <code>av_read_frame()</code> e descarta pacotes de outras streams (áudio, por exemplo).</p>
           <dl>
-            <dt>Quem chama</dt><dd>A condição do <code>while</code> no <code>main</code> (main.cpp:141).</dd>
+            <dt>Quem chama</dt><dd>A condição do <code>while</code> no <code>main</code> (main.cpp:148).</dd>
             <dt>Saída</dt><dd>Um <code>AvPacketPtr</code> com um frame codificado. O contrato de <code>av_read_frame</code> para vídeo diz que cada pacote contém exatamente um frame.</dd>
             <dt>Ownership</dt><dd>O pacote é novo a cada chamada, então não é preciso clonar: o mesmo objeto vai ao decoder (emprestado) e depois ao buffer (movido).</dd>
             <dt>Possíveis erros</dt><dd><code>EAGAIN</code>: tenta de novo. EOF, Ctrl+C (<code>AVERROR_EXIT</code>) ou erro de rede: retorna <code>false</code> e o laço termina.</dd>
           </dl>
-          <span class="source-ref">motion_ffmpeg/src/VideoInput.cpp · linhas 149–167</span>
+          <span class="source-ref">motion_ffmpeg/src/1_receive/StreamReceiver.cpp · linhas 56–74</span>
           <pre><code>    encoded_packet = allocateAvPacket();
     while (true) {
         const int read_status = av_read_frame(this-&gt;input_format_context_.get(), encoded_packet.get());
@@ -346,7 +347,7 @@
             <dt>Tempo de vida do frame</dt><dd>O frame vale até o <code>av_frame_unref</code> (linha 186). O MOG2 precisa terminar antes disso; na GPU, há um <code>waitForCompletion()</code> para garantir.</dd>
             <dt>Possíveis erros</dt><dd>Pacote rejeitado (comum em RTSP com perda): log e segue; o decoder se recupera no próximo keyframe. Erro de decodificação: exceção.</dd>
           </dl>
-          <span class="source-ref">motion_ffmpeg/src/VideoInput.cpp · linhas 173–187</span>
+          <span class="source-ref">motion_ffmpeg/src/3_detect/FrameDecoder.cpp · linhas 107–121</span>
           <pre><code>    const int send_status = avcodec_send_packet(this-&gt;decoder_context_.get(), encoded_packet);
     ...
     while (true) {
@@ -372,7 +373,7 @@
             <dt>Compilação</dt><dd>O caminho GPU só existe se o OpenCV tiver <code>cudabgsegm</code>, <code>cudafilters</code> e <code>cudaarithm</code> (<code>HAVE_OPENCV_*</code>).</dd>
             <dt>Possíveis erros</dt><dd>Formato que não seja YUV de 8 bits: exceção. Frame CUDA com OpenCV sem CUDA: exceção.</dd>
           </dl>
-          <span class="source-ref">motion_ffmpeg/src/MotionDetector.cpp · linhas 127–137 (CPU); caminho GPU nas linhas 141–165</span>
+          <span class="source-ref">motion_ffmpeg/src/3_detect/MotionDetector.cpp · linhas 127–137 (CPU); caminho GPU nas linhas 141–165</span>
           <pre><code>    const cv::Mat luma_plane(
         decoded_frame.height, decoded_frame.width, CV_8UC1,
         decoded_frame.data[0], static_cast&lt;std::size_t&gt;(decoded_frame.linesize[0])
@@ -394,7 +395,7 @@
             <dt>Saída</dt><dd><code>bool</code>: o movimento está ativo depois deste frame.</dd>
             <dt>Por que separado</dt><dd>É lógica pura, sem OpenCV. Por isso tem teste unitário próprio (<code>motion_hysteresis_tests</code>).</dd>
           </dl>
-          <span class="source-ref">motion_ffmpeg/src/MotionDetector.cpp · linhas 45–65</span>
+          <span class="source-ref">motion_ffmpeg/src/3_detect/MotionDetector.cpp · linhas 45–65</span>
           <pre><code>    if (!this-&gt;motion_active_) {
         this-&gt;consecutive_motion_frame_count_ = motion_detected ? this-&gt;consecutive_motion_frame_count_ + 1 : 0;
         if (this-&gt;consecutive_motion_frame_count_ &gt;= this-&gt;motion_start_frame_count_) {
@@ -410,14 +411,14 @@
         <article class="step-detail" id="step-7" data-step-title="Decidir o evento">
           <p class="eyebrow">Etapa 07 · máquina de estados</p>
           <h3>Quatro estados, tudo medido em pts</h3>
-          <p><code>onFrame(pts, ativo)</code> é chamado para cada frame. Pré-evento e pós-evento chegam convertidos de segundos para ticks da <code>time_base</code> (main.cpp:106–107).</p>
+          <p><code>onFrame(pts, ativo)</code> é chamado para cada frame. Pré-evento e pós-evento chegam convertidos de segundos para ticks da <code>time_base</code> (main.cpp:111–112).</p>
           <dl>
             <dt>Ocioso</dt><dd>Sem movimento: corta o buffer para cobrir só <code>pts − pré</code>. Com movimento: retira o buffer a partir do keyframe ≤ <code>pts − pré</code>, abre o MP4 e passa a <em>gravando</em>.</dd>
             <dt>Esperando keyframe</dt><dd>Movimento sem keyframe no buffer (stream recém-conectada): abre o MP4 no primeiro keyframe que chegar.</dd>
             <dt>Gravando</dt><dd>Quando o movimento acaba, marca o fim em <code>pts + pós</code> e passa a <em>pós-evento</em>.</dd>
             <dt>Pós-evento</dt><dd>Se o movimento volta, retorna a <em>gravando</em> no mesmo arquivo. Se o pts alcança o prazo, fecha o MP4.</dd>
           </dl>
-          <span class="source-ref">motion_ffmpeg/src/EventRecorder.cpp · linhas 37–51 e 68–85</span>
+          <span class="source-ref">motion_ffmpeg/src/4_record/EventRecorder.cpp · linhas 37–51 e 68–85</span>
           <pre><code>    case RecorderState::kIdle:
         if (motion_active) {
             auto encoded_packets = this-&gt;packet_buffer_.takeFromKeyframeAtOrBefore(
@@ -451,7 +452,7 @@
             <dt>Limite de memória</dt><dd>Sem evento, o buffer guarda no máximo pré-evento + 1 GOP. Não há teto fixo em pacotes.</dd>
             <dt>Pacote sem pts</dt><dd>Usa o dts. Keyframe sem nenhum timestamp não serve como ponto de corte.</dd>
           </dl>
-          <span class="source-ref">motion_ffmpeg/src/EventRecorder.cpp · linhas 23–29; PacketRingBuffer.cpp · linhas 17–27</span>
+          <span class="source-ref">motion_ffmpeg/src/4_record/EventRecorder.cpp · linhas 23–29; PacketRingBuffer.cpp · linhas 17–27</span>
           <pre><code>void EventRecorder::onPacket(AvPacketPtr encoded_packet) {
     if (this-&gt;packet_sink_) {
         this-&gt;packet_sink_-&gt;writePacket(std::move(encoded_packet));
@@ -474,12 +475,12 @@ std::size_t PacketRingBuffer::trimBefore(std::int64_t cutoff_timestamp) {
           <h3>Os mesmos bytes, outro contêiner</h3>
           <p><code>Mp4FileSink</code> cria o MP4 copiando os parâmetros do codec da entrada. A cada pacote, converte os timestamps para a base da stream de saída e chama <code>av_interleaved_write_frame()</code>. <code>close()</code> grava o trailer (índice <code>moov</code>).</p>
           <dl>
-            <dt>Quem cria</dt><dd>A lambda passada ao <code>EventRecorder</code> no <code>main</code> (main.cpp:108–113), chamada quando um evento começa.</dd>
+            <dt>Quem cria</dt><dd>A lambda passada ao <code>EventRecorder</code> no <code>main</code> (main.cpp:113–118), chamada quando um evento começa.</dd>
             <dt>Timestamps</dt><dd><code>av_packet_rescale_ts</code> muda só a unidade. <code>AVFMT_AVOID_NEG_TS_MAKE_ZERO</code> faz o arquivo começar em 0.</dd>
             <dt><code>codec_tag = 0</code></dt><dd>A tag da entrada (RTSP) pode não valer em MP4; o muxer escolhe a correta.</dd>
             <dt>Possíveis erros</dt><dd>Falha de disco: exceção. Sink destruído sem <code>close()</code>: aviso de MP4 sem trailer (arquivo não reproduzível).</dd>
           </dl>
-          <span class="source-ref">motion_ffmpeg/src/Mp4FileSink.cpp · linhas 72–79 e 88</span>
+          <span class="source-ref">motion_ffmpeg/src/4_record/Mp4FileSink.cpp · linhas 72–79 e 88</span>
           <pre><code>    av_packet_rescale_ts(encoded_packet.get(), this-&gt;input_time_base_, this-&gt;output_stream_-&gt;time_base);
     encoded_packet-&gt;stream_index = this-&gt;output_stream_-&gt;index;
     encoded_packet-&gt;pos = -1;
@@ -500,7 +501,7 @@ std::size_t PacketRingBuffer::trimBefore(std::int64_t cutoff_timestamp) {
         <div class="rule">
           <h3>Tempo pelo pts, não por contagem</h3>
           <p>Pré e pós-evento são segundos convertidos para ticks da <code>time_base</code> e comparados com o pts do frame. Não dependem de o FPS ser constante nem de contar pacotes.</p>
-          <p class="source-ref">main.cpp:52–55 e 106–107; EventRecorder.cpp:40, 72.</p>
+          <p class="source-ref">main.cpp:53–56 e 111–112; EventRecorder.cpp:40, 72.</p>
         </div>
         <div class="rule">
           <h3>Pré-evento configurado ≤ pré-evento gravado</h3>
@@ -510,7 +511,7 @@ std::size_t PacketRingBuffer::trimBefore(std::int64_t cutoff_timestamp) {
         <div class="rule">
           <h3>Decodificar empresta; guardar move</h3>
           <p><code>avcodec_send_packet</code> cria a própria referência. Por isso a ordem no laço é decodificar e depois mover o pacote para o buffer. Invertida, o decoder receberia um ponteiro já movido.</p>
-          <p class="source-ref">main.cpp:141–143; VideoInput.cpp:171–173.</p>
+          <p class="source-ref">main.cpp:148–150; FrameDecoder.cpp:105–107.</p>
         </div>
         <div class="rule">
           <h3>Pacotes lidos ficam à frente do frame</h3>
@@ -556,7 +557,7 @@ std::size_t PacketRingBuffer::trimBefore(std::int64_t cutoff_timestamp) {
       </ul>
     </section>
     <footer>
-      <p>Fotografia do working tree em 10/12/2026, com o diretório <code>motion_ffmpeg/</code> ainda não commitado. As linhas podem mudar com o desenvolvimento. Os trechos estão embutidos para a página continuar legível quando compartilhada sem o repositório.</p>
+      <p>Fotografia do working tree em 11/12/2026, com o código organizado em <code>1_receive/</code>, <code>2_buffer/</code>, <code>3_detect/</code> e <code>4_record/</code>. As linhas podem mudar com o desenvolvimento. Os trechos estão embutidos para a página continuar legível quando compartilhada sem o repositório.</p>
       <p>Funciona offline, sem bibliotecas externas. Para apresentar, use o mapa e os botões. Para imprimir, use a impressão do navegador: todas as etapas serão incluídas.</p>
     </footer>
   </main>

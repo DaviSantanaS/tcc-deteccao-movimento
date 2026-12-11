@@ -1,7 +1,7 @@
 #pragma once
 
-#include "EventRecorder.hpp"
-#include "FfmpegPtr.hpp"
+#include "4_record/EventRecorder.hpp"
+#include "common/FfmpegPtr.hpp"
 
 #include <cstddef>
 #include <filesystem>
@@ -12,6 +12,7 @@ struct AvOutputFormatContextDeleter {
 };
 using AvOutputFormatContextPtr = std::unique_ptr<AVFormatContext, AvOutputFormatContextDeleter>;
 
+// Passo 4 do fluxo (destino do evento).
 // Grava os pacotes originais em MP4 por remux: os bytes de cada pacote nao
 // mudam; so os timestamps sao convertidos para a time_base da stream de saida.
 class Mp4FileSink : public PacketSink {

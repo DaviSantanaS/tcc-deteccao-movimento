@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FfmpegPtr.hpp"
+#include "common/FfmpegPtr.hpp"
 
 #include <opencv2/core.hpp>
 #include <opencv2/video/background_segm.hpp>
@@ -33,6 +33,7 @@ struct MotionState {
     double foreground_ratio = 0.0;
 };
 
+// Passo 3 do fluxo: detectar movimento.
 // MOG2 sobre o plano Y (luma) do frame decodificado, sem conversao de cor:
 // H.264 entrega YUV, e o plano Y ja e uma imagem em tons de cinza.
 class MotionDetector {

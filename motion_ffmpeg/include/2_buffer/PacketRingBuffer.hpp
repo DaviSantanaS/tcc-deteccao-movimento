@@ -1,13 +1,14 @@
 #pragma once
 
-#include "FfmpegPtr.hpp"
+#include "common/FfmpegPtr.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <vector>
 
-// Buffer de pre-evento: guarda pacotes codificados na ordem de leitura.
+// Passo 2 do fluxo: guardar os pacotes codificados num buffer de pre-evento,
+// na ordem de leitura.
 //
 // Todo acesso ocorre na mesma thread do laco principal (leitura, decodificacao
 // e decisao sao sequenciais), por isso nao ha mutex.

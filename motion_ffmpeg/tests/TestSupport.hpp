@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FfmpegPtr.hpp"
+#include "common/FfmpegPtr.hpp"
 
 #include <cstdint>
 #include <iostream>

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "FfmpegPtr.hpp"
-#include "PacketRingBuffer.hpp"
+#include "common/FfmpegPtr.hpp"
+#include "2_buffer/PacketRingBuffer.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -26,6 +26,7 @@ enum class RecorderState {
     kPostRoll,         // movimento acabou: grava ate o fim do pos-evento
 };
 
+// Passo 4 do fluxo: salvar o conteudo do buffer.
 // Decide o que fazer com cada pacote a partir do estado de movimento.
 //
 // Os tempos estao na time_base da stream de entrada. pre_event_ticks e

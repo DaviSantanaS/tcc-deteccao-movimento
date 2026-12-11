@@ -13,11 +13,12 @@ pkg_check_modules(LIBAVFORMAT REQUIRED IMPORTED_TARGET libavformat)
 pkg_check_modules(LIBAVUTIL REQUIRED IMPORTED_TARGET libavutil)
 
 add_library(motion_ffmpeg_core STATIC
-        src/PacketRingBuffer.cpp
-        src/EventRecorder.cpp
-        src/Mp4FileSink.cpp
-        src/VideoInput.cpp
-        src/MotionDetector.cpp
+        src/1_receive/StreamReceiver.cpp
+        src/2_buffer/PacketRingBuffer.cpp
+        src/3_detect/FrameDecoder.cpp
+        src/3_detect/MotionDetector.cpp
+        src/4_record/EventRecorder.cpp
+        src/4_record/Mp4FileSink.cpp
 )
 target_include_directories(motion_ffmpeg_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(motion_ffmpeg_core PRIVATE -Wall -Wextra)

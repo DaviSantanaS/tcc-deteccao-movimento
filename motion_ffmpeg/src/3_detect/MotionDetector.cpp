@@ -1,4 +1,4 @@
-#include "MotionDetector.hpp"
+#include "3_detect/MotionDetector.hpp"
 
 extern "C" {
 #include <libavutil/pixdesc.h>
