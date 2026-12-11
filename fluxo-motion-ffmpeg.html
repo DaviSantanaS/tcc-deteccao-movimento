@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Mapa interativo do motion_ffmpeg: demux e decodificação no FFmpeg, MOG2, buffer de pré-evento e remux para MP4.">
+  <title>Fluxo motion_ffmpeg</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page: #f5f6f8;
+      --surface: #ffffff;
+      --text: #17243a;
+      --muted: #506078;
+      --line: #d6deea;
+      --decoder: #174ea6;
+      --decoder-surface: #edf4ff;
+      --packets: #8a430b;
+      --packets-surface: #fff5e9;
+      --active: #174ea6;
+      --code: #f1f4f8;
+      --focus: #6240b5;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page: #111923;
+        --surface: #192331;
+        --text: #edf2fa;
+        --muted: #bbc8dc;
+        --line: #39485d;
+        --decoder: #9ec6ff;
+        --decoder-surface: #172f4e;
+        --packets: #ffc58f;
+        --packets-surface: #3b2b20;
+        --active: #9ec6ff;
+        --code: #121c29;
+        --focus: #d7b8ff;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.55 system-ui, sans-serif; }
+    a { color: var(--decoder); text-underline-offset: .18em; }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    button:focus-visible, a:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+    code, pre { font-family: ui-monospace, "Cascadia Code", "DejaVu Sans Mono", monospace; }
+    code { overflow-wrap: anywhere; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { max-width: 760px; margin-bottom: .5rem; font-size: clamp(2rem, 5vw, 3.4rem); line-height: 1.1; letter-spacing: -.04em; }
+    h2 { margin-bottom: .65rem; font-size: 1.3rem; letter-spacing: -.02em; }
+    h3 { font-size: 1.08rem; line-height: 1.35; }
+    p { margin-bottom: .8rem; }
+    .page { width: min(1240px, 100%); margin-inline: auto; padding: 32px; }
+    .eyebrow { color: var(--muted); font-size: .78rem; font-weight: 650; letter-spacing: .1em; text-transform: uppercase; }
+    .lead { max-width: 820px; color: var(--muted); font-size: 1.08rem; }
+    .snapshot { display: flex; flex-wrap: wrap; gap: .25rem 1.2rem; margin: 20px 0; color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+    .top-links { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 24px; font-size: .9rem; }
+    .notice { padding: 14px 18px; border-left: 3px solid var(--decoder); background: var(--decoder-surface); font-size: .92rem; }
+    .notice p:last-child { margin-bottom: 0; }
+    .workspace { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 24px; align-items: start; margin-top: 28px; }
+    .diagram, .study { min-width: 0; }
+    .panel-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: baseline; }
+    .legend { display: flex; flex-wrap: wrap; gap: .45rem 1rem; margin-bottom: 14px; font-size: .82rem; color: var(--muted); }
+    .legend span { display: inline-flex; gap: .4rem; align-items: center; }
+    .legend-mark { width: 10px; height: 10px; border-radius: 50%; background: var(--decoder); }
+    .legend-mark.packets { background: var(--packets); border-radius: 2px; }
+    .lane { padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 14px; }
+    .lane-title { display: block; margin-bottom: 10px; color: var(--muted); font-size: .75rem; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; }
+    .flow-node { width: 100%; min-height: 64px; padding: 12px 14px; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; line-height: 1.3; }
+    .flow-node .node-name { display: block; margin: .3rem 0; font-weight: 650; overflow-wrap: anywhere; }
+    .flow-node .node-note { display: block; color: var(--muted); font-size: .82rem; }
+    .step-number { display: inline-block; color: var(--muted); font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+    .flow-node[aria-pressed="true"] { outline: 2px solid var(--active); outline-offset: 2px; }
+    .decoder-path { background: var(--decoder-surface); }
+    .packet-path { background: var(--packets-surface); }
+    .flow-arrow { text-align: center; padding: 5px 0; color: var(--muted); font-size: .82rem; }
+    .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .path-label { margin: 0 0 7px; font-size: .8rem; font-weight: 650; }
+    .decoder-label { color: var(--decoder); }
+    .packet-label { color: var(--packets); }
+    .packet-tokens { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+    .packet-tokens span { padding: 3px 5px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; font-size: .65rem; }
+    .data-output { min-width: 0; padding: 12px; border-radius: 9px; font-size: .85rem; }
+    .data-output strong { display: block; margin-bottom: 4px; overflow-wrap: anywhere; }
+    .diagram-note { color: var(--muted); font-size: .82rem; }
+    .navigation { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
+    .navigation button { min-height: 44px; padding: 8px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+    .navigation button:disabled { opacity: .45; cursor: default; }
+    .step-status { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+    .step-detail { padding: 22px; margin-bottom: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; scroll-margin-top: 16px; }
+    .step-detail .eyebrow { margin-bottom: 6px; }
+    .step-detail h3 { font-size: 1.3rem; margin-bottom: 12px; }
+    .step-detail dl { margin: 14px 0; }
+    .step-detail dt { color: var(--muted); font-size: .78rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; margin-top: 12px; }
+    .step-detail dd { margin: 3px 0 0; font-size: .92rem; }
+    .source-ref { display: block; margin: 18px 0 7px; color: var(--muted); font-size: .76rem; overflow-wrap: anywhere; }
+    pre { margin: 0; padding: 12px; background: var(--code); border-radius: 8px; font-size: .76rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .key-point { margin-top: 16px; margin-bottom: 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: .9rem; }
+    .section { margin-top: 36px; }
+    .section-intro { max-width: 850px; color: var(--muted); }
+    .rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .rule { padding: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+    .rule p { font-size: .9rem; }
+    .rule p:last-child { margin-bottom: 0; }
+    .status-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .status-card { padding: 18px; border: 1px dashed var(--line); border-radius: 12px; background: var(--surface); }
+    .status-label { display: block; margin-bottom: 8px; color: var(--muted); font-size: .75rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
+    .status-card p { font-size: .88rem; }
+    .references { padding-left: 20px; font-size: .88rem; overflow-wrap: anywhere; }
+    .references li { margin-bottom: 8px; }
+    footer { margin-top: 32px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: .82rem; }
+    [hidden] { display: none !important; }
+    @media (max-width: 940px) {
+      .workspace { grid-template-columns: minmax(0, 1fr); }
+      .status-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 520px) {
+      .page { padding: 20px 14px; }
+      .split, .rules { grid-template-columns: minmax(0, 1fr); }
+      .lane { padding: 12px; }
+      .step-detail { padding: 16px; }
+      .snapshot { font-size: .75rem; }
+      .navigation { justify-content: flex-start; }
+      .step-status { flex-basis: 100%; order: -1; }
+    }
+    @media print {
+      :root { color-scheme: light; --page: #fff; --surface: #fff; --text: #111; --muted: #333; --line: #bbb; --decoder: #111; --packets: #111; --decoder-surface: #f5f5f5; --packets-surface: #f5f5f5; --code: #f5f5f5; }
+      body { font-size: 10pt; }
+      .page { width: 100%; padding: 0; }
+      h1 { font-size: 25pt; }
+      .workspace { display: block; }
+      .navigation, .top-links, .interactive-instruction { display: none !important; }
+      .step-detail, .step-detail[hidden] { display: block !important; break-inside: avoid; margin-top: 12px; }
+      .lane, .rule, .status-card { break-inside: avoid; }
+      .flow-node[aria-pressed="true"] { outline: none; }
+      .split, .rules { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .status-grid { grid-template-columns: minmax(0, 1fr); }
+      .source-ref, pre { font-size: 8pt; }
+      a { color: #111; }
+    }
+  </style>
+<body>
+  <main class="page" id="rtsp-flow">
+    <header>
+      <p class="eyebrow">TCC · mapa de interação dos métodos · versão enxuta</p>
+      <h1>Uma thread.<br>Um laço.</h1>
+      <p class="lead">O FFmpeg faz a leitura e a decodificação. O MOG2 decide se há movimento. Os pacotes originais vão para o buffer ou direto para o MP4, sem transcoding. Pré-evento e pós-evento são segundos comparados pelo pts.</p>
+      <div class="snapshot">
+        <span>Leitura do código: <strong>10/12/2026</strong></span>
+        <span>Branch: <code>feat/ffmpeg-hwaccel-pipeline</code></span>
+        <span>Base: <code>5af259c</code> + diretório <code>motion_ffmpeg/</code> (não commitado)</span>
+      </div>
+      <nav class="top-links" aria-label="Seções da documentação">
+        <a href="#mapa">Mapa geral</a>
+        <a href="#etapas">Estudar as etapas</a>
+        <a href="#limites">O que não confundir</a>
+        <a href="#estado">Estado e testes</a>
+      </nav>
+      <div class="notice">
+        <p><strong>Esta página explica o código; não executa o pipeline.</strong> Aqui, a ordem numerada é <em>também</em> a ordem real de execução: <code>main</code> chama cada etapa em sequência, na mesma thread. Não há thread interna do OpenCV, fila com mutex nem contagem <code>PROP_NUMBER_OF_RAW_PACKAGES_SINCE_LAST_GRAB</code>, como no <code>motion_mog2</code>.</p>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <section class="diagram" id="mapa" aria-labelledby="map-heading">
+        <div class="panel-heading">
+          <h2 id="map-heading">Mapa dos dados</h2>
+          <span class="eyebrow">Clique em uma etapa</span>
+        </div>
+        <div class="legend" aria-label="Legenda dos caminhos">
+          <span><i class="legend-mark" aria-hidden="true"></i> Decodificação / detecção</span>
+          <span><i class="legend-mark packets" aria-hidden="true"></i> Pacotes originais / gravação</span>
+        </div>
+        <div class="lane">
+          <span class="lane-title">Preparação · uma vez</span>
+          <button type="button" class="flow-node" data-select-step="1" aria-controls="step-1" aria-label="Etapa 1: abrir a entrada RTSP">
+            <span class="step-number">01 · abrir a entrada</span>
+            <span class="node-name"><code>VideoInput() → avformat_open_input()</code></span>
+            <span class="node-note">RTSP por TCP, timeout de 5 s, escolha da stream de vídeo.</span>
+          </button>
+          <div class="flow-arrow" aria-hidden="true">↓</div>
+          <button type="button" class="flow-node decoder-path" data-select-step="2" aria-controls="step-2" aria-label="Etapa 2: abrir o decoder com CUDA ou CPU">
+            <span class="step-number">02 · escolher onde decodificar</span>
+            <span class="node-name"><code>openDecoder() → tryAttachCudaDevice()</code></span>
+            <span class="node-note">NVDEC pelo libavcodec; sem GPU, decoder de software.</span>
+          </button>
+        </div>
+        <div class="lane">
+          <span class="lane-title">Laço do main · uma iteração por pacote</span>
+          <button type="button" class="flow-node" data-select-step="3" aria-controls="step-3" aria-label="Etapa 3: ler um AVPacket">
+            <span class="step-number">03 · receber um pacote</span>
+            <span class="node-name"><code>readPacket() → av_read_frame()</code></span>
+            <span class="node-note">Um AVPacket novo por leitura, já com dono (AvPacketPtr).</span>
+          </button>
+          <div class="flow-arrow">↓ o mesmo pacote segue dois caminhos, nesta ordem</div>
+          <div class="split">
+            <div>
+              <p class="path-label decoder-label">1º · decodificar (empresta)</p>
+              <button type="button" class="flow-node decoder-path" data-select-step="4" aria-controls="step-4" aria-label="Etapa 4: decodificar o pacote">
+                <span class="step-number">04 · decodificar</span>
+                <span class="node-name"><code>decodePacket() → send / receive</code></span>
+                <span class="node-note">O decoder cria a própria referência; zero ou mais frames saem.</span>
+              </button>
+            </div>
+            <div>
+              <p class="path-label packet-label">2º · guardar (move)</p>
+              <button type="button" class="flow-node packet-path" data-select-step="8" aria-controls="step-8" aria-label="Etapa 8: guardar ou gravar o pacote">
+                <span class="step-number">08 · guardar</span>
+                <span class="node-name"><code>onPacket(std::move(pacote))</code></span>
+                <span class="node-note">Buffer de pré-evento ou direto no MP4.</span>
+                <span class="packet-tokens" aria-hidden="true"><span>K</span><span>P</span><span>B</span><span>…</span></span>
+              </button>
+            </div>
+          </div>
+          <div class="flow-arrow" aria-hidden="true">↓ para cada frame decodificado</div>
+          <button type="button" class="flow-node decoder-path" data-select-step="5" aria-controls="step-5" aria-label="Etapa 5: MOG2 no plano Y">
+            <span class="step-number">05 · medir o primeiro plano</span>
+            <span class="node-name"><code>detectMotion() → MOG2 no plano Y</code></span>
+            <span class="node-note">GPU se o frame for AV_PIX_FMT_CUDA; senão CPU. Sem cópia.</span>
+          </button>
+          <div class="flow-arrow" aria-hidden="true">↓ fração de pixels em movimento</div>
+          <button type="button" class="flow-node decoder-path" data-select-step="6" aria-controls="step-6" aria-label="Etapa 6: histerese">
+            <span class="step-number">06 · confirmar início e fim</span>
+            <span class="node-name"><code>MotionHysteresis::update()</code></span>
+            <span class="node-note">N frames seguidos para começar, M parados para terminar.</span>
+          </button>
+          <div class="flow-arrow" aria-hidden="true">↓ movimento ativo? + pts do frame</div>
+          <button type="button" class="flow-node" data-select-step="7" aria-controls="step-7" aria-label="Etapa 7: decidir o estado do evento">
+            <span class="step-number">07 · decidir</span>
+            <span class="node-name"><code>EventRecorder::onFrame(pts, ativo)</code></span>
+            <span class="node-note">Ocioso · esperando keyframe · gravando · pós-evento.</span>
+          </button>
+        </div>
+        <div class="lane">
+          <span class="lane-title">Saída · por evento</span>
+          <button type="button" class="flow-node packet-path" data-select-step="9" aria-controls="step-9" aria-label="Etapa 9: remux para MP4">
+            <span class="step-number">09 · gravar</span>
+            <span class="node-name"><code>Mp4FileSink → av_interleaved_write_frame()</code></span>
+            <span class="node-note">Remux: só os timestamps mudam de base; os bytes não.</span>
+          </button>
+          <div class="flow-arrow">↓ resultado</div>
+          <div class="split" aria-label="Saídas">
+            <div class="data-output decoder-path"><strong>Log</strong><code>MOTION_STARTED</code> / <code>MOTION_ENDED</code> com frame e tempo<br><span class="decoder-label">Origem: etapas 05–06</span></div>
+            <div class="data-output packet-path"><strong><code>event_*.mp4</code></strong>pré-evento + movimento + pós-evento<br><span class="packet-label">Origem: etapas 07–09</span></div>
+          </div>
+        </div>
+        <p class="diagram-note">A etapa 08 aparece ao lado da 04 porque usa o mesmo pacote, mas é executada <em>depois</em> que os frames daquele pacote passaram pelas etapas 05–07 (main.cpp:141–143).</p>
+      </section>
+
+      <section class="study" id="etapas" aria-labelledby="study-heading">
+        <h2 id="study-heading">Uma interação por vez</h2>
+        <p class="interactive-instruction">Selecione uma etapa no mapa ou avance pelos botões. Os trechos são cópias curtas do código em <code>motion_ffmpeg/</code>.</p>
+        <div class="navigation" id="step-navigation" hidden>
+          <button type="button" id="previous-step">← Anterior</button>
+          <span class="step-status" id="step-status" aria-live="polite"></span>
+          <button type="button" id="next-step">Próximo →</button>
+        </div>
+        <noscript><p class="notice">Sem JavaScript: todas as etapas estão disponíveis abaixo. A impressão também exibe todas as explicações.</p></noscript>
+
+        <article class="step-detail" id="step-1" data-step-title="Abrir a entrada">
+          <p class="eyebrow">Etapa 01 · preparação</p>
+          <h3>Do endereço RTSP a uma stream de vídeo</h3>
+          <p>O construtor de <code>VideoInput</code> abre a URL com o libavformat, lê as informações da stream e escolhe a melhor stream de vídeo.</p>
+          <dl>
+            <dt>Quem chama</dt><dd>O <code>main</code> cria <code>VideoInput</code> (main.cpp:96).</dd>
+            <dt>Entrada e saída</dt><dd>Entra a URL (ou um arquivo, nos testes). Ficam prontos o contexto de entrada, o índice da stream de vídeo e sua <code>time_base</code>, a unidade dos pts.</dd>
+            <dt>Opções RTSP</dt><dd><code>rtsp_transport=tcp</code> evita perder pacotes RTP, o que estragaria o vídeo gravado. <code>timeout</code> (em microssegundos, conferido com <code>ffmpeg -h demuxer=rtsp</code>) faz a leitura falhar se a câmera parar de enviar, em vez de travar.</dd>
+            <dt>Ctrl+C</dt><dd><code>interrupt_callback</code> consulta <code>::keep_running</code>. Assim, até uma leitura bloqueada é interrompida.</dd>
+            <dt>Possíveis erros</dt><dd>URL inválida, stream sem vídeo ou falha de rede lançam exceção com a mensagem do FFmpeg (<code>throwIfAvError</code>).</dd>
+          </dl>
+          <span class="source-ref">motion_ffmpeg/src/VideoInput.cpp · linhas 74–96</span>
+          <pre><code>    AVDictionary* input_options = nullptr;
+    if (input_source.rfind("rtsp://", 0) == 0) {
+        av_dict_set(&amp;input_options, "rtsp_transport", "tcp", 0);
+        av_dict_set(&amp;input_options, "timeout", "5000000", 0);
+    }
+    const int open_status = avformat_open_input(&amp;raw_input_context, input_source.c_str(), nullptr, &amp;input_options);
+    ...
+    this-&gt;video_stream_index_ = av_find_best_stream(
+        this-&gt;input_format_context_.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0
+    );</code></pre>
+          <p class="key-point"><strong>Ownership:</strong> o <code>AVFormatContext</code> fica em um <code>unique_ptr</code> com deleter <code>avformat_close_input</code> (FfmpegPtr.hpp). Se <code>avformat_open_input</code> falhar, ele mesmo libera o contexto. Por isso o <code>reset()</code> só acontece depois do sucesso.</p>
+        </article>
+
+        <article class="step-detail" id="step-2" data-step-title="Escolher o decoder">
+          <p class="eyebrow">Etapa 02 · GPU ou CPU</p>
+          <h3>O mesmo decoder H.264, com ou sem NVDEC</h3>
+          <p><code>openDecoder()</code> cria o decoder do libavcodec. Se o device não for <code>cpu</code>, tenta anexar um device CUDA. Com ele, o FFmpeg usa o NVDEC e entrega frames <code>AV_PIX_FMT_CUDA</code>, cujos planos ficam na memória da GPU.</p>
+          <dl>
+            <dt>Entrada</dt><dd><code>auto</code>, <code>cpu</code> ou <code>cuda</code> (8º argumento). <code>auto</code> cai para CPU se o CUDA falhar; <code>cuda</code> lança exceção.</dd>
+            <dt>Contexto primário</dt><dd><code>AV_CUDA_USE_PRIMARY_CONTEXT</code> (libavutil/hwcontext_cuda.h:63) faz o FFmpeg usar o mesmo contexto CUDA que a runtime API do OpenCV. É isso que permite ao <code>GpuMat</code> apontar para o frame sem cópia.</dd>
+            <dt>get_format</dt><dd>O decoder oferece formatos possíveis; <code>selectCudaPixelFormat</code> escolhe <code>AV_PIX_FMT_CUDA</code> quando ele aparece.</dd>
+            <dt>Timestamps</dt><dd><code>pkt_timebase = time_base da stream</code> faz o pts dos frames ficar na mesma unidade dos pacotes. A etapa 07 depende disso.</dd>
+          </dl>
+          <span class="source-ref">motion_ffmpeg/src/VideoInput.cpp · linhas 107–119 e 136–144</span>
+          <pre><code>    const int device_status = av_hwdevice_ctx_create(
+        &amp;raw_device_context, AV_HWDEVICE_TYPE_CUDA, nullptr, nullptr, AV_CUDA_USE_PRIMARY_CONTEXT
+    );
+    ...
+    this-&gt;decoder_context_-&gt;hw_device_ctx = av_buffer_ref(this-&gt;cuda_device_context_.get());
+    this-&gt;decoder_context_-&gt;get_format = selectCudaPixelFormat;
+    ...
+    this-&gt;decoder_context_-&gt;pkt_timebase = this-&gt;video_stream_-&gt;time_base;
+    if (requested_device != DecodeDevice::kCpu) {
+        this-&gt;using_cuda_ = this-&gt;tryAttachCudaDevice();</code></pre>
+          <p class="key-point"><strong>Diferença para o motion_mog2:</strong> lá, o OpenCV exigia Annex B e tinha um parser próprio. Aqui o libavcodec lê o H.264 como chega do demuxer, então o filtro <code>h264_mp4toannexb</code> não é necessário.</p>
+        </article>
+
+        <article class="step-detail" id="step-3" data-step-title="Ler o pacote">
+          <p class="eyebrow">Etapa 03 · laço do main</p>
+          <h3>Um AVPacket novo a cada leitura</h3>
+          <p><code>readPacket()</code> aloca um pacote, chama <code>av_read_frame()</code> e descarta pacotes de outras streams (áudio, por exemplo).</p>
+          <dl>
+            <dt>Quem chama</dt><dd>A condição do <code>while</code> no <code>main</code> (main.cpp:141).</dd>
+            <dt>Saída</dt><dd>Um <code>AvPacketPtr</code> com um frame codificado. O contrato de <code>av_read_frame</code> para vídeo diz que cada pacote contém exatamente um frame.</dd>
+            <dt>Ownership</dt><dd>O pacote é novo a cada chamada, então não é preciso clonar: o mesmo objeto vai ao decoder (emprestado) e depois ao buffer (movido).</dd>
+            <dt>Possíveis erros</dt><dd><code>EAGAIN</code>: tenta de novo. EOF, Ctrl+C (<code>AVERROR_EXIT</code>) ou erro de rede: retorna <code>false</code> e o laço termina.</dd>
+          </dl>
+          <span class="source-ref">motion_ffmpeg/src/VideoInput.cpp · linhas 149–167</span>
+          <pre><code>    encoded_packet = allocateAvPacket();
+    while (true) {
+        const int read_status = av_read_frame(this-&gt;input_format_context_.get(), encoded_packet.get());
+        if (read_status == AVERROR(EAGAIN)) {
+            continue;
+        }
+        if (read_status &lt; 0) {
+            ...
+            encoded_packet.reset();
+            return false;
+        }
+        if (encoded_packet-&gt;stream_index == this-&gt;video_stream_index_ &amp;&amp; encoded_packet-&gt;size &gt; 0) {
+            return true;
+        }
+        av_packet_unref(encoded_packet.get());
+    }</code></pre>
+          <p class="key-point"><strong>No motion_mog2</strong> existia um <code>current_encoded_packet_</code> reutilizado e, por isso, o clone para a fila. Aqui não há reutilização nem clone.</p>
+        </article>
+
+        <article class="step-detail" id="step-4" data-step-title="Decodificar">
+          <p class="eyebrow">Etapa 04 · decodificação</p>
+          <h3>Um pacote entra, zero ou mais frames saem</h3>
+          <p><code>decodePacket()</code> envia o pacote com <code>avcodec_send_packet()</code> e recebe todos os frames prontos com <code>avcodec_receive_frame()</code>. Para cada frame, chama o callback do <code>main</code> (etapas 05–07).</p>
+          <dl>
+            <dt>Entrada</dt><dd>Um <code>const AVPacket*</code> emprestado. <code>nullptr</code> no fim da entrada drena os frames que ficaram presos no decoder.</dd>
+            <dt>Por que “zero ou mais”</dt><dd>Com B-frames e decodificação em várias threads, o decoder segura alguns pacotes antes de devolver frames. O primeiro frame pode sair só depois de vários pacotes.</dd>
+            <dt>Ownership</dt><dd><code>avcodec_send_packet</code> cria a própria referência aos dados e não toma posse do pacote. Por isso o <code>main</code> pode movê-lo para o buffer logo depois.</dd>
+            <dt>Tempo de vida do frame</dt><dd>O frame vale até o <code>av_frame_unref</code> (linha 186). O MOG2 precisa terminar antes disso; na GPU, há um <code>waitForCompletion()</code> para garantir.</dd>
+            <dt>Possíveis erros</dt><dd>Pacote rejeitado (comum em RTSP com perda): log e segue; o decoder se recupera no próximo keyframe. Erro de decodificação: exceção.</dd>
+          </dl>
+          <span class="source-ref">motion_ffmpeg/src/VideoInput.cpp · linhas 173–187</span>
+          <pre><code>    const int send_status = avcodec_send_packet(this-&gt;decoder_context_.get(), encoded_packet);
+    ...
+    while (true) {
+        const int receive_status = avcodec_receive_frame(this-&gt;decoder_context_.get(), this-&gt;decoded_frame_.get());
+        if (receive_status == AVERROR(EAGAIN) || receive_status == AVERROR_EOF) {
+            return;
+        }
+        throwIfAvError(receive_status, "Falha ao decodificar frame");
+        on_frame(*this-&gt;decoded_frame_);
+        av_frame_unref(this-&gt;decoded_frame_.get());
+    }</code></pre>
+          <p class="key-point"><strong>Este é o ponto que simplifica tudo:</strong> a decodificação é chamada pelo nosso código, na nossa thread. Não é preciso perguntar ao decoder “quantos pacotes você consumiu?”. Cada frame traz o próprio pts.</p>
+        </article>
+
+        <article class="step-detail" id="step-5" data-step-title="MOG2 no plano Y">
+          <p class="eyebrow">Etapa 05 · detecção</p>
+          <h3>Tons de cinza sem conversão</h3>
+          <p>H.264 entrega YUV. O plano 0 (Y, luminância) já é uma imagem em tons de cinza. <code>detectMotion()</code> monta um <code>cv::Mat</code> (CPU) ou <code>cv::cuda::GpuMat</code> (GPU) apontando para esse plano e aplica MOG2, limiar e abertura morfológica.</p>
+          <dl>
+            <dt>Escolha CPU/GPU</dt><dd>Pelo formato do frame: <code>AV_PIX_FMT_CUDA</code> vai para <code>countForegroundPixelsOnCuda</code>; os demais vão para <code>countForegroundPixelsOnCpu</code>.</dd>
+            <dt>Saída</dt><dd><code>foreground_ratio</code>, a fração de pixels marcados como primeiro plano.</dd>
+            <dt>Sem cópia</dt><dd>O <code>Mat</code>/<code>GpuMat</code> é só um cabeçalho com ponteiro, altura, largura e <code>linesize</code> (passo da linha).</dd>
+            <dt>Compilação</dt><dd>O caminho GPU só existe se o OpenCV tiver <code>cudabgsegm</code>, <code>cudafilters</code> e <code>cudaarithm</code> (<code>HAVE_OPENCV_*</code>).</dd>
+            <dt>Possíveis erros</dt><dd>Formato que não seja YUV de 8 bits: exceção. Frame CUDA com OpenCV sem CUDA: exceção.</dd>
+          </dl>
+          <span class="source-ref">motion_ffmpeg/src/MotionDetector.cpp · linhas 127–137 (CPU); caminho GPU nas linhas 141–165</span>
+          <pre><code>    const cv::Mat luma_plane(
+        decoded_frame.height, decoded_frame.width, CV_8UC1,
+        decoded_frame.data[0], static_cast&lt;std::size_t&gt;(decoded_frame.linesize[0])
+    );
+    ...
+    this-&gt;cpu_mog2_-&gt;apply(luma_plane, this-&gt;cpu_motion_mask_, kMog2LearningRate);
+    cv::threshold(this-&gt;cpu_motion_mask_, this-&gt;cpu_motion_mask_, kForegroundThreshold, 255, cv::THRESH_BINARY);
+    cv::morphologyEx(this-&gt;cpu_motion_mask_, this-&gt;cpu_motion_mask_, cv::MORPH_OPEN, this-&gt;cpu_morphology_kernel_);
+    return cv::countNonZero(this-&gt;cpu_motion_mask_);</code></pre>
+          <p class="key-point"><strong>Mesmos parâmetros do motion_mog2</strong> (histórico 500, variância 16, limiar 200, kernel 3×3). A diferença é a entrada: Y em vez da imagem colorida, o que é mais barato e evita a conversão de cor.</p>
+        </article>
+
+        <article class="step-detail" id="step-6" data-step-title="Histerese">
+          <p class="eyebrow">Etapa 06 · confirmação</p>
+          <h3>Um frame com ruído não é um evento</h3>
+          <p><code>MotionHysteresis</code> só ativa o movimento depois de <code>inicio_frames</code> detecções seguidas e só desativa depois de <code>fim_frames</code> frames parados. O primeiro 1 s serve só de aquecimento do MOG2.</p>
+          <dl>
+            <dt>Entrada</dt><dd><code>foreground_ratio ≥ limiar</code> e o índice do frame.</dd>
+            <dt>Saída</dt><dd><code>bool</code>: o movimento está ativo depois deste frame.</dd>
+            <dt>Por que separado</dt><dd>É lógica pura, sem OpenCV. Por isso tem teste unitário próprio (<code>motion_hysteresis_tests</code>).</dd>
+          </dl>
+          <span class="source-ref">motion_ffmpeg/src/MotionDetector.cpp · linhas 45–65</span>
+          <pre><code>    if (!this-&gt;motion_active_) {
+        this-&gt;consecutive_motion_frame_count_ = motion_detected ? this-&gt;consecutive_motion_frame_count_ + 1 : 0;
+        if (this-&gt;consecutive_motion_frame_count_ &gt;= this-&gt;motion_start_frame_count_) {
+            this-&gt;motion_active_ = true;
+            ...
+    } else {
+        this-&gt;consecutive_idle_frame_count_ = motion_detected ? 0 : this-&gt;consecutive_idle_frame_count_ + 1;
+        if (this-&gt;consecutive_idle_frame_count_ &gt;= this-&gt;motion_end_frame_count_) {
+            this-&gt;motion_active_ = false;</code></pre>
+          <p class="key-point"><strong>Não confundir com o pós-evento:</strong> <code>fim_frames</code> decide quando o movimento <em>acabou</em>. O pós-evento (etapa 07) decide quanto tempo <em>continuar gravando</em> depois disso.</p>
+        </article>
+
+        <article class="step-detail" id="step-7" data-step-title="Decidir o evento">
+          <p class="eyebrow">Etapa 07 · máquina de estados</p>
+          <h3>Quatro estados, tudo medido em pts</h3>
+          <p><code>onFrame(pts, ativo)</code> é chamado para cada frame. Pré-evento e pós-evento chegam convertidos de segundos para ticks da <code>time_base</code> (main.cpp:106–107).</p>
+          <dl>
+            <dt>Ocioso</dt><dd>Sem movimento: corta o buffer para cobrir só <code>pts − pré</code>. Com movimento: retira o buffer a partir do keyframe ≤ <code>pts − pré</code>, abre o MP4 e passa a <em>gravando</em>.</dd>
+            <dt>Esperando keyframe</dt><dd>Movimento sem keyframe no buffer (stream recém-conectada): abre o MP4 no primeiro keyframe que chegar.</dd>
+            <dt>Gravando</dt><dd>Quando o movimento acaba, marca o fim em <code>pts + pós</code> e passa a <em>pós-evento</em>.</dd>
+            <dt>Pós-evento</dt><dd>Se o movimento volta, retorna a <em>gravando</em> no mesmo arquivo. Se o pts alcança o prazo, fecha o MP4.</dd>
+          </dl>
+          <span class="source-ref">motion_ffmpeg/src/EventRecorder.cpp · linhas 37–51 e 68–85</span>
+          <pre><code>    case RecorderState::kIdle:
+        if (motion_active) {
+            auto encoded_packets = this-&gt;packet_buffer_.takeFromKeyframeAtOrBefore(
+                frame_timestamp - this-&gt;pre_event_ticks_
+            );
+            ...
+        } else {
+            (void)this-&gt;packet_buffer_.trimBefore(frame_timestamp - this-&gt;pre_event_ticks_);
+        }
+    ...
+    case RecorderState::kRecording:
+        if (motion_active) { break; }
+        this-&gt;post_roll_end_timestamp_ = frame_timestamp + this-&gt;post_event_ticks_;
+        this-&gt;state_ = RecorderState::kPostRoll;
+        [[fallthrough]];
+    case RecorderState::kPostRoll:
+        if (motion_active) {
+            this-&gt;state_ = RecorderState::kRecording;
+        } else if (frame_timestamp &gt;= this-&gt;post_roll_end_timestamp_) {
+            this-&gt;closeSink();</code></pre>
+          <p class="key-point"><strong>O <code>[[fallthrough]]</code> foi um bug pego pelo teste:</strong> sem ele, com pós-evento 0, o arquivo fechava um frame atrasado.</p>
+        </article>
+
+        <article class="step-detail" id="step-8" data-step-title="Guardar o pacote">
+          <p class="eyebrow">Etapa 08 · buffer de pré-evento</p>
+          <h3>Buffer ou arquivo, decidido pelo estado</h3>
+          <p>Depois de decodificado, o pacote é movido para <code>onPacket()</code>. Se um MP4 está aberto, vai direto para ele; senão, entra no <code>PacketRingBuffer</code>.</p>
+          <dl>
+            <dt>Estrutura</dt><dd><code>std::deque&lt;AvPacketPtr&gt;</code>, sem mutex, porque só a thread do <code>main</code> acessa.</dd>
+            <dt>Corte em keyframe</dt><dd><code>trimBefore(t)</code> descarta tudo antes do <em>último keyframe com pts ≤ t</em>. Assim a frente é sempre um keyframe e o buffer cobre <code>t</code> com o menor GOP possível.</dd>
+            <dt>Limite de memória</dt><dd>Sem evento, o buffer guarda no máximo pré-evento + 1 GOP. Não há teto fixo em pacotes.</dd>
+            <dt>Pacote sem pts</dt><dd>Usa o dts. Keyframe sem nenhum timestamp não serve como ponto de corte.</dd>
+          </dl>
+          <span class="source-ref">motion_ffmpeg/src/EventRecorder.cpp · linhas 23–29; PacketRingBuffer.cpp · linhas 17–27</span>
+          <pre><code>void EventRecorder::onPacket(AvPacketPtr encoded_packet) {
+    if (this-&gt;packet_sink_) {
+        this-&gt;packet_sink_-&gt;writePacket(std::move(encoded_packet));
+        return;
+    }
+    this-&gt;packet_buffer_.pushPacket(std::move(encoded_packet));
+}
+
+std::size_t PacketRingBuffer::trimBefore(std::int64_t cutoff_timestamp) {
+    std::size_t keyframe_position = 0;
+    if (!this-&gt;findLastKeyframeAtOrBefore(cutoff_timestamp, keyframe_position)) {
+        return 0;
+    }
+    this-&gt;encoded_packets_.erase(this-&gt;encoded_packets_.begin(), ... + keyframe_position);</code></pre>
+          <p class="key-point"><strong>Comparação:</strong> no motion_mog2, o corte dependia de uma “fronteira” avançada por N e de uma margem de 32 frames. Aqui o critério é só tempo e keyframe.</p>
+        </article>
+
+        <article class="step-detail" id="step-9" data-step-title="Remux para MP4">
+          <p class="eyebrow">Etapa 09 · saída</p>
+          <h3>Os mesmos bytes, outro contêiner</h3>
+          <p><code>Mp4FileSink</code> cria o MP4 copiando os parâmetros do codec da entrada. A cada pacote, converte os timestamps para a base da stream de saída e chama <code>av_interleaved_write_frame()</code>. <code>close()</code> grava o trailer (índice <code>moov</code>).</p>
+          <dl>
+            <dt>Quem cria</dt><dd>A lambda passada ao <code>EventRecorder</code> no <code>main</code> (main.cpp:108–113), chamada quando um evento começa.</dd>
+            <dt>Timestamps</dt><dd><code>av_packet_rescale_ts</code> muda só a unidade. <code>AVFMT_AVOID_NEG_TS_MAKE_ZERO</code> faz o arquivo começar em 0.</dd>
+            <dt><code>codec_tag = 0</code></dt><dd>A tag da entrada (RTSP) pode não valer em MP4; o muxer escolhe a correta.</dd>
+            <dt>Possíveis erros</dt><dd>Falha de disco: exceção. Sink destruído sem <code>close()</code>: aviso de MP4 sem trailer (arquivo não reproduzível).</dd>
+          </dl>
+          <span class="source-ref">motion_ffmpeg/src/Mp4FileSink.cpp · linhas 72–79 e 88</span>
+          <pre><code>    av_packet_rescale_ts(encoded_packet.get(), this-&gt;input_time_base_, this-&gt;output_stream_-&gt;time_base);
+    encoded_packet-&gt;stream_index = this-&gt;output_stream_-&gt;index;
+    encoded_packet-&gt;pos = -1;
+    throwIfAvError(
+        av_interleaved_write_frame(this-&gt;output_format_context_.get(), encoded_packet.get()),
+        "Nao foi possivel escrever o pacote MP4"
+    );
+    ...
+    throwIfAvError(av_write_trailer(this-&gt;output_format_context_.get()), "Nao foi possivel finalizar o MP4");</code></pre>
+          <p class="key-point"><strong>Prova de que não há transcoding:</strong> o teste ponta a ponta compara o md5 de cada pacote gravado com os pacotes da entrada. Os 215 pacotes do MP4 são idênticos a um trecho contínuo do vídeo original.</p>
+        </article>
+      </section>
+    </div>
+
+    <section class="section" id="limites" aria-labelledby="limits-heading">
+      <h2 id="limits-heading">Quatro distinções para explicar ao orientador</h2>
+      <div class="rules">
+        <div class="rule">
+          <h3>Tempo pelo pts, não por contagem</h3>
+          <p>Pré e pós-evento são segundos convertidos para ticks da <code>time_base</code> e comparados com o pts do frame. Não dependem de o FPS ser constante nem de contar pacotes.</p>
+          <p class="source-ref">main.cpp:52–55 e 106–107; EventRecorder.cpp:40, 72.</p>
+        </div>
+        <div class="rule">
+          <h3>Pré-evento configurado ≤ pré-evento gravado</h3>
+          <p>O arquivo só pode começar em keyframe. Ele começa no keyframe anterior a <code>movimento − pré</code>, então pode ter até 1 GOP a mais. No teste, pré = 2 s e o movimento começou em 6.03 s; a gravação começou no keyframe de 4.0 s.</p>
+          <p class="source-ref">PacketRingBuffer.cpp:29–41; tests/end_to_end_test.sh.</p>
+        </div>
+        <div class="rule">
+          <h3>Decodificar empresta; guardar move</h3>
+          <p><code>avcodec_send_packet</code> cria a própria referência. Por isso a ordem no laço é decodificar e depois mover o pacote para o buffer. Invertida, o decoder receberia um ponteiro já movido.</p>
+          <p class="source-ref">main.cpp:141–143; VideoInput.cpp:171–173.</p>
+        </div>
+        <div class="rule">
+          <h3>Pacotes lidos ficam à frente do frame</h3>
+          <p>O decoder segura alguns pacotes (B-frames, threads). Quando o pós-evento termina, os pacotes já lidos à frente do último frame analisado já foram gravados. O arquivo pode ter alguns frames além do prazo, nunca a menos.</p>
+          <p class="source-ref">EventRecorder.cpp:23–29 e 81–84.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="estado" aria-labelledby="state-heading">
+      <h2 id="state-heading">O que foi verificado</h2>
+      <p class="section-intro">Testes executados na VM de desenvolvimento (sem GPU NVIDIA, OpenCV 4.10 sem CUDA, FFmpeg 7.1.1). Rodar com <code>ctest --output-on-failure</code> em <code>motion_ffmpeg/build</code>.</p>
+      <div class="status-grid">
+        <div class="status-card">
+          <span class="status-label">Verificado · CPU · arquivo</span>
+          <h3>Pipeline completo</h3>
+          <p>Vídeo H.264 sintético (quadrado em movimento de 6 a 9 s, GOP de 1 s, B-frames). Movimento detectado de 6.03 a 9.1 s; 1 MP4 de 7.17 s começando no keyframe de 4.0 s; decodifica sem erros; 215 pacotes com bytes idênticos aos da entrada. Mais 16 casos unitários (buffer, estados, histerese).</p>
+          <p class="source-ref">tests/end_to_end_test.sh; tests/*_tests.cpp.</p>
+        </div>
+        <div class="status-card">
+          <span class="status-label">Não verificado · precisa de GPU</span>
+          <h3>NVDEC + cv::cuda MOG2</h3>
+          <p>O código existe, mas não foi compilado nem executado aqui. Falta confirmar que o frame do NVDEC pode ser lido pelo OpenCV sem cópia e já sincronizado. A hipótese é que o stream padrão legado da CUDA serializa as duas operações; não foi conferida no código do FFmpeg.</p>
+          <p class="source-ref">end_to_end_test.sh &lt;bin&gt; file cuda</p>
+        </div>
+        <div class="status-card">
+          <span class="status-label">Não verificado · precisa do MediaMTX</span>
+          <h3>Entrada RTSP real</h3>
+          <p>O script já tem o modo <code>rtsp</code>: publica o vídeo sintético em tempo real no MediaMTX e lê por <code>rtsp://</code>. Ele não foi executado porque a execução do binário baixado foi bloqueada na VM.</p>
+          <p class="source-ref">MEDIAMTX_BIN=… end_to_end_test.sh &lt;bin&gt; rtsp cpu|cuda</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="references-heading">
+      <h2 id="references-heading">Referências para aprofundar</h2>
+      <ul class="references">
+        <li><a href="https://ffmpeg.org/doxygen/7.0/group__lavc__decoding.html" target="_blank" rel="noopener noreferrer">FFmpeg — decodificação (send/receive)</a>: contrato de <code>avcodec_send_packet</code> e <code>avcodec_receive_frame</code>.</li>
+        <li><a href="https://github.com/FFmpeg/FFmpeg/blob/n7.1/libavformat/avformat.h#L2232-L2259" target="_blank" rel="noopener noreferrer">FFmpeg 7.1 — av_read_frame()</a>: um frame codificado por pacote de vídeo.</li>
+        <li><a href="https://ffmpeg.org/doxygen/7.0/hwcontext__cuda_8h.html" target="_blank" rel="noopener noreferrer">FFmpeg — hwcontext_cuda.h</a>: <code>AV_CUDA_USE_PRIMARY_CONTEXT</code>.</li>
+        <li><a href="https://ffmpeg.org/ffmpeg-protocols.html#rtsp" target="_blank" rel="noopener noreferrer">FFmpeg — opções RTSP</a>: <code>rtsp_transport</code> e <code>timeout</code>.</li>
+        <li><a href="https://docs.opencv.org/4.10.0/d7/d7b/classcv_1_1BackgroundSubtractorMOG2.html" target="_blank" rel="noopener noreferrer">OpenCV 4.10 — BackgroundSubtractorMOG2</a>: parâmetros do MOG2.</li>
+      </ul>
+    </section>
+    <footer>
+      <p>Fotografia do working tree em 10/12/2026, com o diretório <code>motion_ffmpeg/</code> ainda não commitado. As linhas podem mudar com o desenvolvimento. Os trechos estão embutidos para a página continuar legível quando compartilhada sem o repositório.</p>
+      <p>Funciona offline, sem bibliotecas externas. Para apresentar, use o mapa e os botões. Para imprimir, use a impressão do navegador: todas as etapas serão incluídas.</p>
+    </footer>
+  </main>
+  <script>
+    (() => {
+      "use strict";
+      const flowRoot = document.getElementById("rtsp-flow");
+      const stepDetails = Array.from(flowRoot.querySelectorAll(".step-detail"));
+      const stepButtons = Array.from(flowRoot.querySelectorAll("[data-select-step]"));
+      const navigation = document.getElementById("step-navigation");
+      const previousButton = document.getElementById("previous-step");
+      const nextButton = document.getElementById("next-step");
+      const stepStatus = document.getElementById("step-status");
+      let selectedStepIndex = 0;
+
+      function selectFlowStep(stepIndex) {
+        if (!Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex >= stepDetails.length) {
+          return;
+        }
+        selectedStepIndex = stepIndex;
+        stepDetails.forEach((detail, index) => {
+          detail.hidden = index !== selectedStepIndex;
+        });
+        stepButtons.forEach((button) => {
+          const selected = Number(button.dataset.selectStep) === selectedStepIndex + 1;
+          button.setAttribute("aria-pressed", String(selected));
+        });
+        previousButton.disabled = selectedStepIndex === 0;
+        nextButton.disabled = selectedStepIndex === stepDetails.length - 1;
+        stepStatus.textContent = "Etapa " + (selectedStepIndex + 1) + " de " + stepDetails.length
+          + " · " + stepDetails[selectedStepIndex].dataset.stepTitle;
+      }
+
+      stepButtons.forEach((button) => {
+        button.addEventListener("click", () => {
+          selectFlowStep(Number(button.dataset.selectStep) - 1);
+          if (window.matchMedia("(max-width: 940px)").matches) {
+            document.getElementById("etapas").scrollIntoView({ block: "start" });
+          }
+        });
+      });
+      previousButton.addEventListener("click", () => selectFlowStep(selectedStepIndex - 1));
+      nextButton.addEventListener("click", () => selectFlowStep(selectedStepIndex + 1));
+      selectFlowStep(0);
+      navigation.hidden = false;
+    })();
+  </script>
+</body>
+</html>
