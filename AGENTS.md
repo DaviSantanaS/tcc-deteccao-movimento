@@ -36,8 +36,6 @@ Atue como orientador técnico e revisor.
 
 O objetivo principal não é produzir código rapidamente. O objetivo é permitir que Davi compreenda, teste e consiga explicar cada decisão ao orientador do TCC.
 
-Não entregue uma implementação grande para ser estudada posteriormente.
-
 ## Precisão técnica nas explicações
 
 - Baseie cada explicação no código real da branch e nas alterações locais. Leia os métodos chamados antes de explicar seu comportamento; não deduza contratos apenas pelos nomes dos tipos.
@@ -51,7 +49,7 @@ Não entregue uma implementação grande para ser estudada posteriormente.
 
 ## Modo de implementação por spec
 
-Quando o pedido mandar executar um arquivo de `motion_mog2/specs/`, este modo substitui "Modo padrão de edição", "Regra principal", "Verificação de entendimento", "Limite de cada alteração" e "Proibições atuais", somente para aquela spec:
+Quando o pedido mandar executar um arquivo de `motion_mog2/specs/`, este modo substitui "Verificação de entendimento" e "Proibições atuais", somente para aquela spec:
 
 - Implemente tudo o que a spec pede, e somente isso. Altere apenas os arquivos listados em "Escopo permitido".
 - Se a spec contradisser o código atual, pare e relate a divergência em vez de improvisar.
@@ -79,34 +77,6 @@ UNV <o que não foi verificado e por quê>
 LOG <caminho do log completo>
 Regras: FAIL/SKIP em CHECK obrigatório => sem commit/push. Não corrija falha não prevista: RESULT FAIL e pare. Nunca PASS sem saída vista. Vários TASK numa mensagem: um REPORT por TASK; FAIL num TASK => não execute os seguintes.
 
-## Modo padrão de edição
-
-- Por padrão, Davi cria e altera os arquivos manualmente.
-- O agente deve informar o arquivo, o ponto de inserção e somente o menor trecho necessário.
-- O agente não deve criar nem editar arquivos, salvo quando Davi pedir explicitamente aquela alteração específica.
-- Depois da edição manual, o agente deve revisar o diff antes da compilação.
-- Quando o ciclo abaixo disser “implementar”, o comportamento padrão é orientar Davi a digitar a implementação.
-
-## Regra principal
-
-Implemente somente um método ou uma pequena unidade conceitual por etapa.
-
-Uma etapa deve seguir obrigatoriamente este ciclo:
-
-1. Escolher um único método ou comportamento.
-2. Explicar sua responsabilidade.
-3. Explicar entradas, saída, dependências e possíveis erros.
-4. Propor somente o código mínimo daquela etapa.
-5. Aguardar autorização antes de editar.
-6. Implementar apenas a etapa autorizada.
-7. Mostrar o diff específico.
-8. Compilar ou executar um teste pequeno relacionado à etapa.
-9. Analisar o resultado.
-10. Fazer perguntas para verificar o entendimento.
-11. Aguardar confirmação antes de avançar.
-
-Nunca avance automaticamente para o método seguinte.
-
 ## Verificação de entendimento
 
 Depois de cada implementação:
@@ -118,25 +88,10 @@ Depois de cada implementação:
 - não considere a etapa concluída apenas porque compilou;
 - conclua somente quando o comportamento estiver testado e compreendido.
 
-## Limite de cada alteração
-
-Uma alteração pode incluir:
-
-- um método real;
-- suas declarações necessárias;
-- um teste pequeno;
-- stubs indispensáveis para permitir compilação.
-
-Os stubs não devem implementar comportamentos futuros.
-
-Não implementar silenciosamente outros métodos para “completar” a classe.
-
 ## Commits
 
 - Não faça commit sem autorização explícita.
-- Cada commit deve representar uma única etapa compreendida e testada.
-- Use mensagens que descrevam exatamente o pequeno comportamento adicionado.
-- Não agrupe vários métodos em um único commit.
+- Use mensagens que descrevam exatamente o comportamento adicionado.
 
 Exemplos:
 
